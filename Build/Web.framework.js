@@ -5797,6 +5797,38 @@ async function createWasm() {
       }, { passive: false });
     }
 
+  function _PolyVerse_OpenBrowserImagePicker(goNamePtr, methodNamePtr) {
+          var goName = UTF8ToString(goNamePtr);
+          var methodName = UTF8ToString(methodNamePtr);
+  
+          var input = document.createElement('input');
+          input.type = 'file';
+          input.accept = 'image/png,image/jpeg,image/webp';
+          input.style.display = 'none';
+  
+          input.onchange = function (evt) {
+              var file = evt.target.files && evt.target.files[0];
+              if (!file) {
+                  if (input.parentNode) input.parentNode.removeChild(input);
+                  return;
+              }
+              var reader = new FileReader();
+              reader.onload = function (loadEvt) {
+                  var dataUrl = loadEvt.target.result || '';
+                  var commaIdx = dataUrl.indexOf(',');
+                  var base64Data = commaIdx >= 0 ? dataUrl.substring(commaIdx + 1) : dataUrl;
+                  if (typeof SendMessage !== 'undefined') {
+                      SendMessage(goName, methodName, base64Data);
+                  }
+                  if (input.parentNode) input.parentNode.removeChild(input);
+              };
+              reader.readAsDataURL(file);
+          };
+  
+          document.body.appendChild(input);
+          input.click();
+      }
+
   var ___assert_fail = (condition, filename, line, func) =>
       abort(`Assertion failed: ${UTF8ToString(condition)}, at: ` + [filename ? UTF8ToString(filename) : 'unknown filename', line, func ? UTF8ToString(func) : 'unknown function']);
 
@@ -17764,6 +17796,8 @@ var wasmImports = {
   JS_WebRequest_SetTimeout: _JS_WebRequest_SetTimeout,
   /** @export */
   PolyVerse_InstallTouchAndPointerGuard: _PolyVerse_InstallTouchAndPointerGuard,
+  /** @export */
+  PolyVerse_OpenBrowserImagePicker: _PolyVerse_OpenBrowserImagePicker,
   /** @export */
   __assert_fail: ___assert_fail,
   /** @export */
