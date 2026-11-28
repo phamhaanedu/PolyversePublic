@@ -5829,6 +5829,35 @@ async function createWasm() {
           input.click();
       }
 
+  function _PolyVerse_OpenWebAudioFilePicker(receiverObjectNamePtr) {
+      var receiverName = UTF8ToString(receiverObjectNamePtr);
+      var input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.mp3,.ogg,.wav,audio/mpeg,audio/ogg,audio/wav';
+      input.style.display = 'none';
+  
+      input.onchange = function (evt) {
+        var files = evt.target.files;
+        if (files && files.length > 0) {
+          var f = files[0];
+          var maxBytes = 25 * 1024 * 1024;
+          if (f.size > maxBytes) {
+            SendMessage(receiverName, 'OnWebAudioPickerError', 'Chi ho tro bai nhac nho hon 25 MB.');
+          } else {
+            var blobUrl = URL.createObjectURL(f);
+            var payload = f.name + '|' + blobUrl;
+            SendMessage(receiverName, 'OnWebAudioFilePicked', payload);
+          }
+        }
+        if (input.parentNode) {
+          input.parentNode.removeChild(input);
+        }
+      };
+  
+      document.body.appendChild(input);
+      input.click();
+    }
+
   var ___assert_fail = (condition, filename, line, func) =>
       abort(`Assertion failed: ${UTF8ToString(condition)}, at: ` + [filename ? UTF8ToString(filename) : 'unknown filename', line, func ? UTF8ToString(func) : 'unknown function']);
 
@@ -17798,6 +17827,8 @@ var wasmImports = {
   PolyVerse_InstallTouchAndPointerGuard: _PolyVerse_InstallTouchAndPointerGuard,
   /** @export */
   PolyVerse_OpenBrowserImagePicker: _PolyVerse_OpenBrowserImagePicker,
+  /** @export */
+  PolyVerse_OpenWebAudioFilePicker: _PolyVerse_OpenWebAudioFilePicker,
   /** @export */
   __assert_fail: ___assert_fail,
   /** @export */
