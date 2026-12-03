@@ -5128,49 +5128,12 @@ async function createWasm() {
 
   var activeWebCams = {
   };
-  function _JS_WebCamVideo_CanPlay(deviceId) {
-  		var webcam = activeWebCams[deviceId];
-  		return webcam && webcam.video.videoWidth > 0 && webcam.video.videoHeight > 0;
-  	}
-
-  
-  function _JS_WebCamVideo_GetDeviceName(deviceId, buffer, bufferSize) {
-  		var webcam = videoInputDevices[deviceId];
-  		var name = webcam ? webcam.name : '(disconnected input #' + (deviceId + 1) + ')';
-  		if (buffer) stringToUTF8(name, buffer, bufferSize);
-  		return lengthBytesUTF8(name);
-  	}
-
   function _JS_WebCamVideo_GetNativeHeight(deviceId) {
   		return activeWebCams[deviceId] && activeWebCams[deviceId].video.videoHeight;
   	}
 
   function _JS_WebCamVideo_GetNativeWidth(deviceId) {
   		return activeWebCams[deviceId] && activeWebCams[deviceId].video.videoWidth;
-  	}
-
-  function _JS_WebCamVideo_GetNumDevices() {
-  		var numDevices = 0;
-  		if (!videoInputDevicesSuccessfullyEnumerated) {
-  			console.warn(
-  							'WebCam devices were used before being enumerated by the browser. The browser is likely ' +
-  							'pausing WebCam device enumeration due to the page being out of focus while the Unity ' +
-  							'application is being loaded in the background.\n' +
-  							'If you are a developer, you can ensure WebCam devices are enumerated by first requiring ' +
-  							'user interaction.\n' +
-  							'See https://github.com/w3c/mediacapture-main/issues/905 for details.'
-  						);
-  			return numDevices;
-  		}
-  
-  		// If a WebCam is disconnected in the middle of the list,
-  		// we keep reporting that index as (disconnected), so
-  		// find the max ID of devices as the device count.
-  		Object.keys(videoInputDevices).forEach(function(i) {
-  			numDevices = Math.max(numDevices, videoInputDevices[i].id+1);
-  		});
-  
-  		return numDevices;
   	}
 
   function _JS_WebCamVideo_GrabFrame(deviceId, buffer, destWidth, destHeight) {
@@ -5203,142 +5166,10 @@ async function createWasm() {
   		return 1; // Managed to capture a frame
   	}
 
-  function _JS_WebCamVideo_IsFrontFacing(deviceId) {
-  		return videoInputDevices[deviceId].isFrontFacing;
-  	}
-
-  
-  function _JS_WebCamVideo_Start(deviceId, requestedWidth, requestedHeight) {
-  		// Is the given WebCam device already enabled?
-  		if (activeWebCams[deviceId]) {
-  			++activeWebCams[deviceId].refCount;
-  			return;
-  		}
-  
-  		// No webcam exists with given ID?
-  		if (!videoInputDevices[deviceId]) {
-  			console.error('Cannot start video input with ID ' + deviceId + '. No such ID exists! Existing video inputs are:');
-  			console.dir(videoInputDevices);
-  			return;
-  		}
-  
-  		const videoConstraints = (
-  			!videoInputDevices[deviceId].deviceId
-  			? true
-  			: (
-  				requestedWidth <= 0 || requestedHeight <= 0
-  				? {
-  					deviceId: { exact: videoInputDevices[deviceId].deviceId }
-  					// use default camera resolution
-  				}
-  				: {
-  					deviceId: { exact: videoInputDevices[deviceId].deviceId },
-  					width: requestedWidth,
-  					height: requestedHeight,
-  					aspectRatio: requestedWidth / requestedHeight,
-  				}
-  			)
-  		);
-  
-  		navigator.mediaDevices.getUserMedia({
-  			audio: false,
-  			video: videoConstraints,
-  		}).then(function(stream) {
-  			var video = document.createElement('video');
-  			video.srcObject = stream;
-  
-  			if (/(iPhone|iPad|iPod)/.test(navigator.userAgent)) {
-  				warnOnce('Applying iOS Safari specific workaround to video playback: https://bugs.webkit.org/show_bug.cgi?id=217578');
-  				video.setAttribute('playsinline', '');
-  			}
-  
-  			video.play();
-  			activeWebCams[deviceId] = {
-  				video: video,
-  				canvas: document.createElement('canvas'),
-  				stream: stream,
-  				// Webcams will likely operate on a lower framerate than 60fps, i.e. 30/25/24/15 or something like that. We will be polling
-  				// every frame to grab a new video frame, so obtain the actual frame rate of the video device so that we can avoid capturing
-  				// the same video frame multiple times, when we know that a new video frame cannot yet have been produced.
-  				frameLengthInMsecs: 1000 / stream.getVideoTracks()[0].getSettings().frameRate,
-  				nextFrameAvailableTime: 0,
-  				refCount: 1
-  			};
-  		}).catch(function(e) {
-  			console.error('Unable to start video input! ' + e);
-  		});
-  	}
-
-  var _JS_WebCamVideo_Stop = function(deviceId) {
-  		var webcam = activeWebCams[deviceId];
-  		if (!webcam) return;
-  
-  		if (--webcam.refCount <= 0) {
-  			if (webcam.gpuVideoFrame) {
-                  let gpuVideoFrameToDelete = webcam.gpuVideoFrame;
-  				setTimeout(() => {
-  					// GPUVideoFrames must be closed to free their resources, but they can only be closed after 
-  					// the WebGPU texture that is using them has finished being used in a command buffer. To ensure 
-  					// this happens, we delay closing the GPUVideoFrame until the next tick, by which time the texture
-  					// should be finished being used.
-  					gpuVideoFrameToDelete.close();
-  					gpuVideoFrameToDelete = null;
-  				}, 500);
-  				webcam.gpuVideoFrame = null;
-  			}
-  			webcam.gpuCanvas = null;
-  			webcam.gpuContext2d = null;
-  			webcam.video.pause();
-  			webcam.video.srcObject = null;
-  			webcam.stream.getVideoTracks().forEach(function(track) {
-  				track.stop();
-  			});
-  			delete activeWebCams[deviceId];
-  		}
-  	};
-
-  function _JS_WebCamVideo_Update(deviceId, textureId, destWidth, destHeight) {
-  		var webcam = activeWebCams[deviceId];
-  		if (!webcam) return;
-  
-  		//HTML images have the opposite Y direction as GL, so we're telling WebGL to flip the Y of the texture image
-  		GLctx.pixelStorei(GLctx.UNPACK_FLIP_Y_WEBGL, true);
-  
-  		var webCamTexture = webcam.video;
-  
-  		// If we need to do texture resizing, we'll use the canvas to accomplish that, otherwise, we'll upload the video directly,
-  		// if this becomes a performance problem at some point, we can do it using a framebuffer instead
-  		if (webcam.video.videoWidth != destWidth || webcam.video.videoHeight != destHeight)
-  		{
-  			if (!webcam.canvas)
-  			{
-  				webcam.canvas = document.createElement('canvas');
-  			}
-  			var canvas = webcam.canvas;
-  			if (canvas.width != destWidth || canvas.height != destHeight || !webcam.context2d)
-  			{
-  				canvas.width = destWidth;
-  				canvas.height = destHeight;
-  				// Chrome and Firefox bug? After resizing the canvas, the 2D context
-  				// needs to be reacquired or the resize does not apply.
-  				webcam.context2d = canvas.getContext('2d');
-  			}
-  			var context = webcam.context2d;
-              context.drawImage(webcam.video, 0, 0, webcam.video.videoWidth, webcam.video.videoHeight, 0, 0, destWidth, destHeight);
-              webCamTexture = canvas;
-  		}
-  		GLctx.bindTexture(GLctx.TEXTURE_2D, GL.textures[textureId]);
-  
-  		// In Chrome, using a non-standard resolution (e.g. 1000x500) causes the following line to show a warning in the JavaScript console:
-  		// GL_INVALID_VALUE: Offset overflows texture dimensions.
-  		// See: https://issues.chromium.org/issues/382703192
-  		GLctx.texSubImage2D(GLctx.TEXTURE_2D, 0/*mipLevel*/, 0, 0, GLctx.RGBA, GLctx.UNSIGNED_BYTE, webCamTexture);
-  		GLctx.pixelStorei(GLctx.UNPACK_FLIP_Y_WEBGL, false);
-  	}
-
-  function _JS_WebCam_IsSupported() {
-  		return !!navigator.mediaDevices;
-  	}
+  function _JS_WebGPU_SetCommandEncoder(encoder)
+      {
+          Module["WebGPU"].commandEncoder = encoder;
+      }
 
   function utf8(ptr) {
       return UTF8ToString(ptr);
@@ -5350,93 +5181,6 @@ async function createWasm() {
     }
   var wgpu = {
   };
-  
-  
-  var wgpuIdCounter = 2;
-  function wgpuStore(object) {
-      if (object) {
-        // WebGPU renderer usage can burn through a lot of object IDs each rendered frame
-        // (a number of GPUCommandEncoder, GPUTexture, GPUTextureView, GPURenderPassEncoder,
-        // GPUCommandBuffer objects are created each application frame)
-        // If we assume an upper bound of 1000 object IDs created per rendered frame, and a
-        // new mobile device with 120hz display, a signed int32 state space is exhausted in
-        // 2147483646 / 1000 / 120 / 60 / 60 = 4.97 hours, which is realistic for a page to
-        // stay open for that long. Therefore handle wraparound of the ID counter generation,
-        // and find free gaps in the object IDs for new objects.
-        while(wgpu[wgpuIdCounter]) wgpuIdCounter = wgpuIdCounter < 2147483647 ? wgpuIdCounter + 1 : 2;
-  
-        wgpu[wgpuIdCounter] = object;
-  
-        // Each persisted objects gets a custom 'wid' field (wasm ID) which stores the ID that
-        // this object is known by on Wasm side.
-        object.wid = wgpuIdCounter;
-  
-        ;
-  
-        return wgpuIdCounter++;
-      }
-      // Implicit return undefined to marshal ID 0 over to Wasm.
-    }
-  function _JS_WebGPU_ImportWebCamTexture(device, webcamId)
-      {
-          let webcam = activeWebCams[webcamId];
-          let videoSource = webcam ?  webcam.video : null;
-          // WebGPU only allows video to be used if it's loaded and playing.
-          if (!videoSource || videoSource.readyState != HTMLMediaElement.HAVE_ENOUGH_DATA)
-              return 0;
-          device = wgpu[device];
-  
-          // If VideoFrame is not supported, we can only import the video element directly.
-          // Thi is more efficient, but will result in incorrect orientation on iOS due to lack of support for device 
-          // orientation metadata.
-          if (typeof VideoFrame === 'undefined') {
-              let externalTexture = device.importExternalTexture({source: videoSource});
-              return wgpuStore(externalTexture);
-          }
-  
-          // If updated multiple times in the same frame, reuse the existing VideoFrame
-          if (webcam.updatedThisTick && webcam.gpuVideoFrame) {
-              let externalTexture = device.importExternalTexture({source: webcam.gpuVideoFrame});
-              return wgpuStore(externalTexture);
-          }
-  
-          webcam.updatedThisTick = true;
-          Promise.resolve().then(() => {
-              webcam.updatedThisTick = false;
-          });
-  
-          // Draw the video through a 2D canvas before importing as an external texture.
-          // Unlike importExternalTexture({source: videoElement}), drawImage applies device
-          // orientation metadata automatically, fixing rotation on iOS and Android.
-          const width = videoSource.videoWidth;
-          const height = videoSource.videoHeight;
-          if (!webcam.gpuCanvas || webcam.gpuCanvas.width != width || webcam.gpuCanvas.height != height) {
-              webcam.gpuCanvas = document.createElement('canvas');
-              webcam.gpuCanvas.width = width;
-              webcam.gpuCanvas.height = height;
-              webcam.gpuContext2d = webcam.gpuCanvas.getContext('2d');
-          }
-          webcam.gpuContext2d.drawImage(videoSource, 0, 0);
-  
-          // Close the previous frame now that the GPU has finished with it (command buffer
-          // from last frame was submitted before this call).
-          if (webcam.gpuVideoFrame) {
-              webcam.gpuVideoFrame.close();
-          }
-  
-          // Keep the VideoFrame alive until next call — the external texture holds a reference
-          // to the underlying IOSurface, which must not be destroyed before the command buffer
-          // that uses it is submitted.
-          webcam.gpuVideoFrame = new VideoFrame(webcam.gpuCanvas, {timestamp: 0});
-          let externalTexture = device.importExternalTexture({source: webcam.gpuVideoFrame});
-          return wgpuStore(externalTexture);
-      }
-
-  function _JS_WebGPU_SetCommandEncoder(encoder)
-      {
-          Module["WebGPU"].commandEncoder = encoder;
-      }
-
   function _JS_WebGPU_Setup(adapter, device)
       {
           Module["WebGPU"] = {};
@@ -15313,6 +15057,32 @@ async function createWasm() {
     }
 
   
+  var wgpuIdCounter = 2;
+  function wgpuStore(object) {
+      if (object) {
+        // WebGPU renderer usage can burn through a lot of object IDs each rendered frame
+        // (a number of GPUCommandEncoder, GPUTexture, GPUTextureView, GPURenderPassEncoder,
+        // GPUCommandBuffer objects are created each application frame)
+        // If we assume an upper bound of 1000 object IDs created per rendered frame, and a
+        // new mobile device with 120hz display, a signed int32 state space is exhausted in
+        // 2147483646 / 1000 / 120 / 60 / 60 = 4.97 hours, which is realistic for a page to
+        // stay open for that long. Therefore handle wraparound of the ID counter generation,
+        // and find free gaps in the object IDs for new objects.
+        while(wgpu[wgpuIdCounter]) wgpuIdCounter = wgpuIdCounter < 2147483647 ? wgpuIdCounter + 1 : 2;
+  
+        wgpu[wgpuIdCounter] = object;
+  
+        // Each persisted objects gets a custom 'wid' field (wasm ID) which stores the ID that
+        // this object is known by on Wasm side.
+        object.wid = wgpuIdCounter;
+  
+        ;
+  
+        return wgpuIdCounter++;
+      }
+      // Implicit return undefined to marshal ID 0 over to Wasm.
+    }
+  
   var _wgpuMuteJsExceptions = function(fn) {
       return (p) => { // only support one argument to function fn (we could do ...params, but we only ever need one arg so that's fine)
         try {
@@ -16509,15 +16279,6 @@ async function createWasm() {
   function _wgpu_object_set_label(o, label) {
       assert(wgpu[o], "assert(wgpu[o]) failed!");
       wgpu[o]['label'] = utf8(label);
-    }
-
-  function _wgpu_pipeline_get_bind_group_layout(pipelineBase, index) {
-      
-      assert(pipelineBase != 0, "assert(pipelineBase != 0) failed!");
-      assert(wgpu[pipelineBase], "assert(wgpu[pipelineBase]) failed!");
-      assert(wgpu[pipelineBase] instanceof GPURenderPipeline || wgpu[pipelineBase] instanceof GPUComputePipeline, "assert(wgpu[pipelineBase] instanceof GPURenderPipeline || wgpu[pipelineBase] instanceof GPUComputePipeline) failed!");
-      pipelineBase = wgpu[pipelineBase];
-      return wgpuStoreAndSetParent(pipelineBase['getBindGroupLayout'](index), pipelineBase);
     }
 
   
@@ -17776,29 +17537,11 @@ var wasmImports = {
   /** @export */
   JS_UnityEngineShouldQuit: _JS_UnityEngineShouldQuit,
   /** @export */
-  JS_WebCamVideo_CanPlay: _JS_WebCamVideo_CanPlay,
-  /** @export */
-  JS_WebCamVideo_GetDeviceName: _JS_WebCamVideo_GetDeviceName,
-  /** @export */
   JS_WebCamVideo_GetNativeHeight: _JS_WebCamVideo_GetNativeHeight,
   /** @export */
   JS_WebCamVideo_GetNativeWidth: _JS_WebCamVideo_GetNativeWidth,
   /** @export */
-  JS_WebCamVideo_GetNumDevices: _JS_WebCamVideo_GetNumDevices,
-  /** @export */
   JS_WebCamVideo_GrabFrame: _JS_WebCamVideo_GrabFrame,
-  /** @export */
-  JS_WebCamVideo_IsFrontFacing: _JS_WebCamVideo_IsFrontFacing,
-  /** @export */
-  JS_WebCamVideo_Start: _JS_WebCamVideo_Start,
-  /** @export */
-  JS_WebCamVideo_Stop: _JS_WebCamVideo_Stop,
-  /** @export */
-  JS_WebCamVideo_Update: _JS_WebCamVideo_Update,
-  /** @export */
-  JS_WebCam_IsSupported: _JS_WebCam_IsSupported,
-  /** @export */
-  JS_WebGPU_ImportWebCamTexture: _JS_WebGPU_ImportWebCamTexture,
   /** @export */
   JS_WebGPU_SetCommandEncoder: _JS_WebGPU_SetCommandEncoder,
   /** @export */
@@ -18425,8 +18168,6 @@ var wasmImports = {
   wgpu_object_destroy: _wgpu_object_destroy,
   /** @export */
   wgpu_object_set_label: _wgpu_object_set_label,
-  /** @export */
-  wgpu_pipeline_get_bind_group_layout: _wgpu_pipeline_get_bind_group_layout,
   /** @export */
   wgpu_queue_submit_multiple_and_destroy: _wgpu_queue_submit_multiple_and_destroy,
   /** @export */
